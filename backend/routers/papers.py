@@ -16,6 +16,7 @@ from backend.schemas import (
 from backend.config import settings
 from backend.services.bibtex_generator import generate_bibtex
 from backend.services.bibtex_parser import parse_single_bibtex
+from backend.services.citation_keys import citation_suffix, next_citation_key
 from backend.services.discord_notify import COLOR_CREATE, COLOR_DELETE, COLOR_STATUS, COLOR_UPDATE, notify
 
 router = APIRouter(prefix="/papers", tags=["papers"])
@@ -197,10 +198,10 @@ async def parse_bibtex(
 
 @router.get("/check-key")
 async def check_key(base: str, session: AsyncSession = Depends(get_async_session)):
-    """Find papers whose bibtex_key matches `base` exactly or `base` + a single lowercase letter.
+    """Find papers in the same author/year key family.
 
-    Returns existing matches and a suggested next-suffix key. Convention: the first paper for
-    a given (authors, year) uses no suffix; subsequent ones use 'b', 'c', ... (skipping 'a').
+    Preserve the existing base and b–z convention, then allocate aa, ab, ...
+    when single-letter suffixes are exhausted.
     """
     pattern = f"{base}%"
     result = await session.execute(
@@ -210,23 +211,12 @@ async def check_key(base: str, session: AsyncSession = Depends(get_async_session
     matches = []
     suffixes = set()
     for p in papers:
-        rest = p.bibtex_key[len(base):]
-        if rest == "":
+        suffix = citation_suffix(base, p.bibtex_key)
+        if suffix is not None:
             matches.append(p)
-            suffixes.add("")
-        elif len(rest) == 1 and rest.isalpha() and rest == rest.lower():
-            matches.append(p)
-            suffixes.add(rest)
+            suffixes.add(suffix)
 
-    suggested: str | None = None
-    if matches:
-        if "" not in suffixes:
-            suggested = base
-        else:
-            for c in "bcdefghijklmnopqrstuvwxyz":
-                if c not in suffixes:
-                    suggested = base + c
-                    break
+    suggested = next_citation_key(base, suffixes)
 
     return {
         "existing": [
